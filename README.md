@@ -491,6 +491,44 @@ npm test
 
 The production build is written to `frontend-web/dist/`.
 
+### Browser smoke tests
+
+The browser suite serves a production React build with Flask using the
+same-origin routing used in staging. It runs in desktop and mobile Chromium.
+The runner creates and removes a fresh database on a dedicated PostgreSQL 18
+test server and uses synthetic records in loopback local mode.
+
+Install the backend requirements and frontend dependencies, then install
+Chromium with `npx playwright install chromium` from `frontend-web`. Use Node.js
+24 to match CI. On Windows with Docker running, start a disposable server and
+run the suite from the repository root with the Python environment active.
+
+```powershell
+docker run --detach --rm --name cardfight-browser-postgres `
+  --publish 127.0.0.1::5432 `
+  --env POSTGRES_USER=cardfight_browser_test `
+  --env POSTGRES_DB=cardfight_browser_test `
+  --env POSTGRES_PASSWORD=test-only postgres:18
+```
+
+Once `docker exec cardfight-browser-postgres pg_isready -U cardfight_browser_test -d cardfight_browser_test`
+reports ready, run the suite. Add `--project mobile` to run just the mobile checks.
+
+```powershell
+$browserPgPort = (docker port cardfight-browser-postgres 5432/tcp) -replace '^127\.0\.0\.1:', ''
+$env:CARDFIGHT_BROWSER_TEST_POSTGRES_URL = "postgresql+psycopg://cardfight_browser_test:test-only@127.0.0.1:${browserPgPort}/cardfight_browser_test"
+try {
+    python -m tests.browser_smoke
+} finally {
+    Remove-Item Env:CARDFIGHT_BROWSER_TEST_POSTGRES_URL
+    docker stop cardfight-browser-postgres
+}
+```
+
+Failure screenshots and traces are saved in `frontend-web/test-results/`. CI
+uploads them for failed runs. Open a trace from `frontend-web` with
+`npx playwright show-trace <path-to-trace.zip>`.
+
 ## Optional terminal client
 
 With Flask running, the original terminal workflow is still available:
