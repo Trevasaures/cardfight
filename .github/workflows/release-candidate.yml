@@ -1,0 +1,123 @@
+name: Alpha release candidate
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  source:
+    name: Package versioned source
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.archive.outputs.version }}
+      filename: ${{ steps.archive.outputs.filename }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Archive the selected commit
+        id: archive
+        run: |
+          version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+-alpha\\.[0-9]+$"))' frontend-web/package.json)
+          filename="cardfight-$version-source.zip"
+          git archive --format=zip --output="$RUNNER_TEMP/$filename" HEAD
+          printf 'version=%s\nfilename=%s\n' "$version" "$filename" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-source
+          path: ${{ runner.temp }}/${{ steps.archive.outputs.filename }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          overwrite: true
+
+  checks:
+    name: Run CI and verify the source install
+    needs: source
+    uses: ./.github/workflows/ci.yml
+    with:
+      source_archive: ${{ needs.source.outputs.filename }}
+
+  build:
+    name: Build the hosted image
+    needs: [source, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+      SOURCE_ARCHIVE: ${{ needs.source.outputs.filename }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-source
+          path: ${{ runner.temp }}/candidate
+
+      - name: Build and export a Linux x86-64 image
+        run: |
+          bundle="$RUNNER_TEMP/candidate"
+          unzip -q "$bundle/$SOURCE_ARCHIVE" -d "$GITHUB_WORKSPACE"
+          image="cardfight:$VERSION"
+          docker build --platform linux/amd64 \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$image" .
+          docker image save "$image" | gzip > "$bundle/cardfight-$VERSION-linux-amd64.tar.gz"
+          printf 'Version: %s\nCommit: %s\nImage: %s\nImage ID: %s\n' \
+            "$VERSION" "$GITHUB_SHA" "$image" \
+            "$(docker image inspect --format '{{.Id}}' "$image")" > "$bundle/build-info.txt"
+          {
+            printf '# Cardfight %s\n\n' "$VERSION"
+            cat docs/alpha-release-notes.md
+          } > "$bundle/release-notes.md"
+          cd "$bundle"
+          sha256sum "$SOURCE_ARCHIVE" "cardfight-$VERSION-linux-amd64.tar.gz" \
+            build-info.txt release-notes.md > SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unverified-release-bundle
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          overwrite: true
+
+  verify:
+    name: Verify and upload the release candidate
+    needs: [source, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+      SOURCE_ARCHIVE: ${{ needs.source.outputs.filename }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unverified-release-bundle
+          path: ${{ runner.temp }}/candidate
+
+      - name: Verify checksums and run the exported image
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          sha256sum --check SHA256SUMS
+          docker image load --input "cardfight-$VERSION-linux-amd64.tar.gz"
+          image="cardfight:$VERSION"
+          image_id=$(docker image inspect --format '{{.Id}}' "$image")
+          grep -Fxq "Image ID: $image_id" build-info.txt
+          unzip -p "$SOURCE_ARCHIVE" deploy/verify-release-image.sh | bash -s -- "$image"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cardfight-${{ needs.source.outputs.version }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          overwrite: true

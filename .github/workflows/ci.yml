@@ -10,6 +10,12 @@ on:
   push:
     branches:
       - master
+  workflow_call:
+    inputs:
+      source_archive:
+        description: Versioned source ZIP to verify in the browser job
+        type: string
+        default: ""
 
 jobs:
   backend:
@@ -114,7 +120,21 @@ jobs:
 
     steps:
       - name: Checkout repository
+        if: inputs.source_archive == ''
         uses: actions/checkout@v4
+
+      - name: Download candidate source
+        if: inputs.source_archive != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: release-source
+          path: ${{ runner.temp }}/release-source
+
+      - name: Extract candidate source into the clean workspace
+        if: inputs.source_archive != ''
+        env:
+          SOURCE_ARCHIVE: ${{ inputs.source_archive }}
+        run: unzip -q "$RUNNER_TEMP/release-source/$SOURCE_ARCHIVE" -d "$GITHUB_WORKSPACE"
 
       - name: Set up Python
         uses: actions/setup-python@v5

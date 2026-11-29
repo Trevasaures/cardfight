@@ -529,6 +529,9 @@ Failure screenshots and traces are saved in `frontend-web/test-results/`. CI
 uploads them for failed runs. Open a trace from `frontend-web` with
 `npx playwright show-trace <path-to-trace.zip>`.
 
+For candidate builds, verified installation, and the publication checklist,
+see the [alpha release guide](docs/alpha-release.md).
+
 ## Optional terminal client
 
 With Flask running, the original terminal workflow is still available:
