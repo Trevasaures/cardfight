@@ -1415,6 +1415,73 @@ def test_operator_invitation_stores_only_bearer_hash_and_bounded_expiry(auth_set
     assert AuthAccount.query.count() == 0
 
 
+def test_operator_requires_explicit_replacement_of_a_live_invitation(auth_setup):
+    from backend.auth_admin import create_invitation
+
+    first = create_invitation(email="Player@Example.com", days=1)
+
+    with pytest.raises(ValueError, match="active invitation already exists"):
+        create_invitation(email="player@example.com", days=1)
+
+    invitation = AuthInvitation.query.one()
+    assert invitation.id == first["invitation_id"]
+    assert invitation.revoked_at is None
+    assert invitation.consumed_at is None
+
+
+def test_operator_replacement_revokes_legacy_duplicates_and_pending_login(auth_setup):
+    from backend.auth_admin import create_invitation
+
+    application, original_browser, _protocol = auth_setup
+    first = create_invitation(email="player@example.com", days=1)
+    _, duplicate = make_invitation(token_hash=sha256(b"legacy duplicate").hexdigest())
+    other = create_invitation(email="other@example.com", days=1)
+    original_browser.get(first["url"], base_url=ORIGIN)
+    started = start_login(original_browser)
+    original_state = parse_qs(urlsplit(started.location).query)["state"][0]
+
+    replacement = create_invitation(email="PLAYER@EXAMPLE.COM", days=1, replace=True)
+
+    assert replacement["replaced_count"] == 2
+    assert replacement["invitation"] != first["invitation"]
+    assert db.session.get(AuthInvitation, first["invitation_id"]).revoked_at is not None
+    assert duplicate.revoked_at is not None
+    assert db.session.get(AuthInvitation, other["invitation_id"]).revoked_at is None
+    denied = finish_login(original_browser, original_state)
+    assert parse_qs(urlsplit(denied.location).query)["auth_error"] == ["invitation_required"]
+    assert not session_state(original_browser)["authenticated"]
+
+    replacement_browser = application.test_client()
+    replacement_browser.get(replacement["url"], base_url=ORIGIN)
+    started = start_login(replacement_browser)
+    state = parse_qs(urlsplit(started.location).query)["state"][0]
+    finish_login(replacement_browser, state)
+    assert session_state(replacement_browser)["authenticated"]
+    assert AuthAccount.query.count() == 1
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"expires_at": utcnow() - timedelta(days=1)},
+        {"restore_epoch": "previous-generation"},
+        {"revoked_at": utcnow()},
+    ],
+    ids=["expired", "stale-restore-epoch", "revoked"],
+)
+def test_inactive_invitation_does_not_block_normal_issuance(auth_setup, changes):
+    from backend.auth_admin import create_invitation
+
+    _, old = make_invitation(**changes)
+    before = old.revoked_at
+    current = create_invitation(email="player@example.com", days=1)
+
+    assert current["replaced_count"] == 0
+    assert current["invitation_id"] != old.id
+    assert old.revoked_at == before
+    assert AuthInvitation.query.count() == 2
+
+
 @pytest.mark.parametrize("days", [0, -1, 31, True, 1.5])
 def test_operator_cannot_issue_unbounded_or_ambiguous_invitation_lifetime(
     auth_setup, days
@@ -1427,15 +1494,16 @@ def test_operator_cannot_issue_unbounded_or_ambiguous_invitation_lifetime(
 
 
 @pytest.mark.parametrize("email", ["player@example.com", "PLAYER@EXAMPLE.COM"])
+@pytest.mark.parametrize("replace_invite", [False, True])
 def test_operator_invitation_cannot_make_another_workspace_for_existing_contact(
-    auth_setup, email
+    auth_setup, email, replace_invite,
 ):
     from backend.auth_admin import create_invitation
 
     _application, _client, protocol = auth_setup
     make_account(protocol)
-    with pytest.raises(ValueError):
-        create_invitation(email=email)
+    with pytest.raises(ValueError, match="existing-account recovery"):
+        create_invitation(email=email, replace=replace_invite)
     assert AuthInvitation.query.count() == 0
 
 
@@ -1492,6 +1560,16 @@ def test_operator_cli_uses_selected_disposable_app_and_emits_manual_invitation(
     assert output["url"].startswith(ORIGIN + "/join?invitation=")
     assert db.session.get(AuthInvitation, output["invitation_id"]).consumed_at is None
     assert AuthAccount.query.count() == 0
+
+    assert main(["invite", "--email", "new-player@example.com"]) == 1
+    refused = capsys.readouterr()
+    assert not refused.out
+    assert output["invitation"] not in refused.err
+    assert "new-player@example.com" not in refused.err
+    assert main(["invite", "--replace", "--email", "new-player@example.com"]) == 0
+    replacement = json.loads(capsys.readouterr().out)
+    assert replacement["replaced_count"] == 1
+    assert replacement["invitation_id"] != output["invitation_id"]
 
 
 def test_beta_contact_reservation_keeps_dots_and_plus_aliases_distinct():
@@ -1579,6 +1657,34 @@ def test_malformed_callbacks_have_bounded_audit_writes(auth_setup, monkeypatch):
     assert not protocol.authorizations
     assert not protocol.exchanges
     assert AuthAccount.query.count() == 0
+
+
+def test_invitation_landing_denials_have_bounded_secret_free_audits(
+    auth_setup, monkeypatch,
+):
+    from backend import auth as auth_module
+
+    _application, client, protocol = auth_setup
+    fixed_time = int(time())
+    monkeypatch.setattr(auth_module.time, "time", lambda: fixed_time)
+    token = "invalid-secret"
+
+    for index in range(40):
+        response = client.get("/join", base_url=ORIGIN, query_string={"invitation": token})
+        assert response.status_code == 302
+        assert response.headers["Cache-Control"] == "no-store"
+        assert response.headers["Referrer-Policy"] == "no-referrer"
+        target = urlsplit(response.location)
+        assert target.path == "/sign-in"
+        outcome = "invitation_required" if index < 30 else "rate_limited"
+        assert parse_qs(target.query) == {"auth_error": [outcome]}
+        assert token not in response.location
+
+    audits = AuthAuditEvent.query.filter_by(category="invitation_landing_denied").all()
+    assert len(audits) == 31
+    assert sum(audit.outcome == "rate_limited" for audit in audits) == 1
+    assert all(audit.account_id is None and token not in repr(vars(audit)) for audit in audits)
+    assert not protocol.exchanges
 
 
 def test_operator_invitation_revocation_is_idempotent_and_prevents_acceptance(

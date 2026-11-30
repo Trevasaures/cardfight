@@ -27,6 +27,7 @@ from backend.auth_models import (
     new_id,
     utcnow,
 )
+from backend.auth.invitations import lock_invitation_recipient
 from backend.auth.protocol import InvalidIdentity, OidcClient, ProviderUnavailable
 from backend.auth.settings import AuthSettings, loopback
 
@@ -397,6 +398,9 @@ def _resolve_account(claims, method, invitation_hash):
     subject, key = _identity_claims(claims)
     if settings().admission_hold:
         raise AuthError("admission_hold")
+    if invitation_hash:
+        # Serialize admission with issue/replace before looking up the account.
+        lock_invitation_recipient(key)
     identity = ExternalIdentity.query.filter_by(
         issuer=settings().issuer, subject=subject
     ).one_or_none()
@@ -470,6 +474,7 @@ def _resolve_account(claims, method, invitation_hash):
             method=method,
         )
     )
+    _audit("invitation_redeemed", "accepted", account.id)
     return account
 
 
@@ -592,14 +597,18 @@ def init_auth(app):
             return _clean_error("provider_unavailable")
         try:
             _rate_limit("invitation", 30)
-            session, raw = _ensure_browser()
             token = request.args.get("invitation", "")
             if not 20 <= len(token) <= 128:
-                return _clean_error("invitation_required")
+                raise AuthError("invitation_required")
+            session, raw = _ensure_browser()
             session.invitation_hash = _digest(token)
             db.session.commit()
             response = redirect("/sign-in", code=302)
             return _cookie(response, raw, session) if raw else response
+        except AuthError as exc:
+            db.session.rollback()
+            _audit_failure("invitation_landing_denied", exc.code)
+            return _clean_error(exc.code)
         except SQLAlchemyError:
             db.session.rollback()
             return _clean_error("provider_unavailable")

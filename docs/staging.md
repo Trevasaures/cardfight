@@ -133,7 +133,8 @@ build through an explicit production gate.
 
 ## Issue and verify a staging invitation
 
-Once `/api/ready` returns 200, the existing PostgreSQL schema supports invites.
+Deploy the commit under test and confirm `/api/ready` returns 200 before
+rehearsing. The existing PostgreSQL schema supports invitation hardening.
 The operator command adds an invitation with a token hash and expiration. The
 first successful sign-in with the matching verified email creates a staging
 member, links their provider identity, and consumes the invitation together.
@@ -189,6 +190,12 @@ member, links their provider identity, and consumes the invitation together.
    if ($LASTEXITCODE -ne 0) { throw 'The invite command failed. Review its output before retrying.' }
    ```
 
+   If the CLI reports a live invitation, use your privately retained URL or
+   run the same `invite` command with `--replace`. Replacement invalidates the
+   previous active link and prints one new URL. Revoke an unused invitation
+   by UUID with `revoke-invitation --invitation INVITATION_UUID`. Deliver the
+   current link privately. [Operator invitation rules](authentication-setup.md#create-admission-records-explicitly)
+
 3. Remove the temporary IP allowlist entry, including if the command fails.
    On **cardfight-staging → Environment**, select **Edit** and set
    `CARDFIGHT_AUTH_ADMISSION_HOLD` to `false`. At the bottom of the
@@ -199,19 +206,23 @@ member, links their provider identity, and consumes the invitation together.
    reports `admission_hold`, check the saved value and the Deploys page before
    retrying the invite. A Blueprint sync can reapply the default hold.
    [Render environment settings](https://render.com/docs/configure-environment-variables)
-4. In a clean browser profile, open the invite, choose Google, and use the
-   exact email you invited. Check that the workspace opens and that the
-   browser's `/api/auth/session` shows `authenticated: true`, `access.workspace:
-   true`, and `account.role: member`.
-5. In a separate clean profile, begin at `/sign-in` with a different,
-   uninvited Google account. Check for the invitation-required message and
-   `/api/decks` returning 401 in that profile. Then open the used invite in
-   that profile and check the same denial. The original recipient can sign in
-   again and should keep the same account ID. The regression suite also checks
-   the consumed invitation record and that it cannot create another member.
-6. Restore `CARDFIGHT_AUTH_ADMISSION_HOLD=true` and deploy once the rehearsal
-   ends. Close the private terminal and record the outcomes without including
-   the link, email addresses, or session details.
+4. Use two clean browser profiles with separate test identities. Try the
+   replaced and revoked links with the intended account before accepting a
+   fresh invite. Both should show **This beta is invite-only** after sign-in.
+   Try the valid link with the other account. It should show the same denial
+   and leave the fresh invite available.
+5. Open the current link and complete Google sign-in with the intended account
+   in the same browser profile. Verify `authenticated: true`,
+   `access.workspace: true`, and `account.role: member` in `/api/auth/session`.
+   The other profile should receive 401 at `/api/decks` and fail to enter via
+   `/sign-in` or with the used link. After signing out, the admitted player
+   should be able to use `/sign-in` and retain the same account ID. The
+   PostgreSQL regression suite also verifies expiry and concurrent redemption.
+6. Restore `CARDFIGHT_AUTH_ADMISSION_HOLD=true` and deploy after the rehearsal.
+   Close the private terminal. Record the deployed commit, date, results, and
+   audit event categories or counts. Keep links, email addresses, tokens, and
+   session details out of shared evidence. Confirm access logs omit invitation
+   and callback query strings before sharing them.
 
 ### Manage staging access
 
