@@ -12,10 +12,11 @@ import secrets
 import sys
 from urllib.parse import urlencode
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.auth import AuthError, _audit, _digest, email_key, settings
+from backend.auth.invitations import lock_invitation_issuance
 from backend.auth_models import (
     AppSession,
     AuthAccount,
@@ -96,31 +97,53 @@ def bootstrap_admin(*, issuer, subject, method, email, name="Cardfight administr
     }
 
 
-def create_invitation(*, email, days=7):
+def create_invitation(*, email, days=7, replace=False):
     config = _configured()
     if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 30:
         raise ValueError("Invitation validity must be between 1 and 30 days.")
     key = email_key(email)
+    lock_invitation_issuance(key)
     if AuthAccount.query.filter_by(contact_email_key=key).first() is not None:
+        db.session.rollback()
         raise ValueError(
             "This contact needs existing-account recovery, not another workspace invitation."
         )
+    now = utcnow()
+    active = (
+        AuthInvitation.recipient_email_key == key,
+        AuthInvitation.restore_epoch == config.epoch,
+        AuthInvitation.expires_at > now,
+        AuthInvitation.consumed_at.is_(None),
+        AuthInvitation.revoked_at.is_(None),
+    )
+    replaced_count = 0
+    if replace:
+        replaced_count = db.session.execute(
+            update(AuthInvitation).where(*active).values(revoked_at=now)
+        ).rowcount
+    elif db.session.scalar(select(AuthInvitation.id).where(*active).limit(1)):
+        db.session.rollback()
+        raise ValueError(
+            "An active invitation already exists. Use invite --replace to issue a new link."
+        )
+
     raw = secrets.token_urlsafe(32)
     invitation = AuthInvitation(
         token_hash=_digest(raw),
         recipient_email=email,
         recipient_email_key=key,
         restore_epoch=config.epoch,
-        expires_at=utcnow() + timedelta(days=days),
+        expires_at=now + timedelta(days=days),
     )
     db.session.add(invitation)
-    _audit("operator_invitation", "created")
+    _audit("operator_invitation", "replaced" if replaced_count else "created")
     db.session.commit()
     return {
         "invitation_id": invitation.id,
         "expires_at": invitation.expires_at.isoformat() + "Z",
         "invitation": raw,
         "url": config.origin + "/join?" + urlencode({"invitation": raw}),
+        "replaced_count": replaced_count,
     }
 
 
@@ -158,18 +181,29 @@ def change_access(operation, *, account_id, role=None):
 
 def revoke_invitation(invitation_id):
     _configured()
-    invitation = db.session.get(AuthInvitation, invitation_id)
-    if invitation is None:
-        raise ValueError("Select an existing invitation UUID, not its secret token.")
-    if invitation.consumed_at is not None:
-        raise ValueError(
-            "Invitation already accepted; review the account's admission instead."
+    revoked = db.session.execute(
+        update(AuthInvitation)
+        .where(
+            AuthInvitation.id == invitation_id,
+            AuthInvitation.consumed_at.is_(None),
+            AuthInvitation.revoked_at.is_(None),
         )
-    if invitation.revoked_at is None:
-        invitation.revoked_at = utcnow()
+        .values(revoked_at=utcnow())
+    ).rowcount
+    if revoked:
         _audit("operator_invitation", "revoked")
-        db.session.commit()
-    return {"invitation_id": invitation.id, "revoked": True}
+    else:
+        invitation = db.session.get(AuthInvitation, invitation_id, populate_existing=True)
+        if invitation is None:
+            db.session.rollback()
+            raise ValueError("Select an existing invitation UUID, not its secret token.")
+        if invitation.consumed_at is not None:
+            db.session.rollback()
+            raise ValueError(
+                "Invitation already accepted; review the account's admission instead."
+            )
+    db.session.commit()
+    return {"invitation_id": invitation_id, "revoked": True}
 
 
 def main(argv=None):
@@ -189,6 +223,10 @@ def main(argv=None):
     )
     invitation.add_argument("--email", required=True)
     invitation.add_argument("--days", type=int, default=7)
+    invitation.add_argument(
+        "--replace", action="store_true",
+        help="Revoke this recipient's prior active invitations and issue a fresh link",
+    )
     revoke = commands.add_parser(
         "revoke-invitation",
         help="Revoke an unused invitation by UUID, without disclosing its token",
@@ -217,7 +255,9 @@ def main(argv=None):
                     name=arguments.name,
                 )
             elif arguments.command == "invite":
-                result = create_invitation(email=arguments.email, days=arguments.days)
+                result = create_invitation(
+                    email=arguments.email, days=arguments.days, replace=arguments.replace
+                )
             elif arguments.command == "revoke-invitation":
                 result = revoke_invitation(arguments.invitation)
             else:

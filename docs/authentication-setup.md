@@ -172,12 +172,33 @@ python -m backend.auth_admin bootstrap --issuer "https://YOUR-TENANT.auth0.com/"
 python -m backend.auth_admin invite --email "invited-player@example.com" --days 7
 ```
 
-Bootstrap selects one administrator explicitly; registration order and matching
-email never promote an account. Invitations contain a random bearer value, are
-stored only as hashes, expire, and can be consumed once. The CLI displays the
-invitation URL once for manual delivery. Opening it captures bounded context and
-cleans the URL; it does not create an account or consume the invitation. Only a
-successful, browser-bound login with the invited verified email can accept it.
+Bootstrap selects one administrator explicitly. Review the intended database,
+public origin, and restore epoch before issuing an invitation. The CLI displays
+the URL once. Deliver it privately to the named recipient and keep it out of
+shared terminal output, tickets, and logs. The database stores the bearer value
+as a hash. Opening the URL captures context for a browser-bound login. The
+first successful sign-in with the matching verified email creates the account
+and consumes the invitation in the same transaction.
+
+Invitations are valid for 1 to 30 days, with a seven-day default. One unused,
+unexpired invitation per recipient in the current restore epoch can be issued
+through the CLI. If there is already a live link, use `--replace` to revoke the
+previous active links and issue a fresh one together. An expired or revoked
+link can be renewed with the regular `invite` command. Admitted players sign in
+normally, and an existing account that needs access restored uses `reapprove`.
+
+```powershell
+python -m backend.auth_admin invite --email "invited-player@example.com" --days 7 --replace
+```
+
+Issuance is a trusted console operation. Per source address seen by Flask, the
+browser limits are 30 invite landings, 20 sign-in starts, and 60 callbacks per
+minute. Check the proxy's client address handling on staging. Operator issuance,
+replacement, revocation, and successful
+redemption produce audit events. Denied browser requests are audited within
+the rate limit, plus the first rate-limited request for each bucket. Shared
+diagnostics should record event categories and outcomes without contact
+addresses, invite URLs or hashes, or browser credentials.
 
 After reviewing all initial admission records, set
 `CARDFIGHT_AUTH_ADMISSION_HOLD=false` and restart the server for sign-in testing.
@@ -197,7 +218,8 @@ require verified fresh MFA before privileged actions; an operator console is
 not an excuse to trust client-supplied MFA or role flags.
 
 Use the invitation UUID returned when issuing it to revoke an unused invitation.
-For an invitation that was already accepted, review/suspend its account instead.
+Revoking an already revoked invitation is safe to retry. For an invitation
+that was already accepted, review or suspend its account instead.
 
 Run automated checks against disposable data from the repository root:
 
