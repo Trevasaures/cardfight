@@ -2,6 +2,7 @@ import type { PointerEvent } from "react";
 import { Check } from "lucide-react";
 import { CardArtwork } from "../../components/cards/CardArtwork";
 import type { DeckCardEntry } from "../../types/api";
+import { cardTriggerType } from "../../utils/cards";
 import type { TableCard } from "./playtest";
 import { isCrestEntry } from "./crests";
 import { isSelectionClick } from "./selection";
@@ -85,7 +86,7 @@ export function PlaytestCard({
             ? "Face down"
             : card.rested
               ? "Rest"
-              : entry.card.trigger_type || entry.card.card_type}
+              : cardTriggerType(entry.card) || entry.card.trigger_type || entry.card.card_type}
         </small>
       </span>
     </button>

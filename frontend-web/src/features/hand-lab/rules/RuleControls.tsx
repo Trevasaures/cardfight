@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { TableSession, Zone } from "../playtest";
+import { DLegionControl } from "./DLegionControl";
+import { dLegionPair, supportsDLegion } from "./dLegion";
 import { ritualCount } from "./luard";
 import { canResolveXceed, resolveXceed, xceedPowerBonus } from "./impauldio";
 import { setRuleToken } from "./index";
@@ -11,10 +13,11 @@ type Props = {
   context: RuleContext;
   disabled: boolean;
   onApply: (next: TableSession) => void;
+  onShuffle: (next: TableSession) => void;
   onInspect: (zone: Zone) => void;
 };
 
-function GaugeChoice({ context, disabled, onApply }: Omit<Props, "onInspect">) {
+function GaugeChoice({ context, disabled, onApply }: Pick<Props, "context" | "disabled" | "onApply">) {
   const [chosen, setChosen] = useState("");
   const drop = context.session.zones.drop.filter((card) =>
     canResolveXceed(context, card.key),
@@ -71,10 +74,14 @@ function GaugeChoice({ context, disabled, onApply }: Omit<Props, "onInspect">) {
 }
 
 /** Show the deck's rule counters; only unresolved choices interrupt the table. */
-export function RuleControls({ context, disabled, onApply, onInspect }: Props) {
+export function RuleControls({ context, disabled, onApply, onShuffle, onInspect }: Props) {
+  const [opponentGrade, setOpponentGrade] = useState<number | null>(null);
   const { session } = context;
   const visibility = ruleVisibility(context);
-  if (!visibility.ritual && !visibility.impauldio && !visibility.pendingXceed) {
+  const inMain = session.active === "you" && session.phase === "main";
+  const legionActive = inMain && Boolean(dLegionPair(session));
+  const showDLegion = inMain && !legionActive && supportsDLegion(context);
+  if (!visibility.ritual && !visibility.impauldio && !visibility.pendingXceed && !showDLegion && !legionActive) {
     return null;
   }
   return (
@@ -125,6 +132,19 @@ export function RuleControls({ context, disabled, onApply, onInspect }: Props) {
       </div>
       {visibility.pendingXceed && (
         <GaugeChoice context={context} disabled={disabled} onApply={onApply} />
+      )}
+      {legionActive && (
+        <p className="pt-d-legion">D-Legion active. Ride another eligible Leader to use it again.</p>
+      )}
+      {showDLegion && (
+        <DLegionControl
+          key={session.zones.vanguard[0].key}
+          context={context}
+          disabled={disabled}
+          opponentGrade={opponentGrade}
+          onOpponentGradeChange={setOpponentGrade}
+          onApply={onShuffle}
+        />
       )}
     </div>
   );

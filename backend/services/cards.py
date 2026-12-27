@@ -6,6 +6,7 @@ protection. Routes should stay thin and call into this service layer.
 """
 
 from itertools import combinations
+import re
 
 from flask import current_app
 from sqlalchemy import or_
@@ -43,6 +44,12 @@ CARD_TYPE_OPTIONS = [
 ]
 
 CARD_GRADE_OPTIONS = [0, 1, 2, 3, 4]
+TRIGGER_TYPE_OPTIONS = ["Critical", "Draw", "Front", "Heal", "Over", "Stand"]
+_TRIGGER_LABELS = {
+    (subtype + suffix).lower(): subtype
+    for subtype in TRIGGER_TYPE_OPTIONS
+    for suffix in ("", " Trigger", "Trigger")
+}
 
 
 CARD_FIELDS = {
@@ -107,10 +114,13 @@ def _int_or_none(value, field_name):
     if value in (None, ""):
         return None
 
-    try:
-        return int(value)
-    except (TypeError, ValueError) as exc:
-        raise ValidationError(f"{field_name} must be a number") from exc
+    # Form selects send decimal strings. Never truncate fractions or turn
+    # JSON booleans into grade/critical values. Match PostgreSQL INTEGER.
+    if isinstance(value, str) and re.fullmatch(r"[+-]?[0-9]{1,10}", value.strip()):
+        value = int(value)
+    if type(value) is not int or not -(2**31) <= value < 2**31:
+        raise ValidationError(f"{field_name} must be a 32-bit integer")
+    return value
 
 
 def _grade_or_none(value):
@@ -161,20 +171,46 @@ def _validate_grade_change_for_ride_decks(card, next_grade):
             )
 
 
-def _required_string(payload, field_name):
-    value = _clean_string(payload.get(field_name))
-
-    if not value:
+def _required_card_text(value, field_name):
+    if value is None or (isinstance(value, str) and not value.strip()):
         raise ValidationError(f"{field_name} is required")
-
+    if not isinstance(value, str) or "\x00" in value:
+        raise ValidationError(f"{field_name} must be text without null characters")
+    value = value.strip()
+    limit = Card.__table__.c[field_name].type.length
+    if len(value) > limit:
+        raise ValidationError(f"{field_name} must be at most {limit} characters")
     return value
 
 
 def _card_type_value(value):
-    cleaned = _clean_string(value)
-    if not cleaned:
-        raise ValidationError("card_type is required")
+    cleaned = _required_card_text(value, "card_type")
     return crest_card_type(cleaned) or cleaned
+
+
+def _is_trigger_card_type(card_type):
+    label = " ".join(card_type.lower().split())
+    return label in {"trigger", "trigger unit"} or (
+        label.endswith("trigger") and label in _TRIGGER_LABELS
+    )
+
+
+def _trigger_type_for_card(value, card_type):
+    if value is None or card_type in CREST_CARD_TYPES:
+        return None
+    if not isinstance(value, str):
+        raise ValidationError("trigger_type must be a string or null")
+
+    label = " ".join(value.lower().split())
+    if not label:
+        return None
+    if not _is_trigger_card_type(card_type):
+        raise ValidationError("trigger_type is only valid for trigger units")
+    if label not in _TRIGGER_LABELS:
+        raise ValidationError(
+            "trigger_type must be one of " + ", ".join(TRIGGER_TYPE_OPTIONS)
+        )
+    return _TRIGGER_LABELS[label]
 
 
 def _card_nation_or_none(value):
@@ -208,7 +244,7 @@ def _card_payload(payload):
     card_type = _card_type_value(payload.get("card_type"))
     crest = card_type in CREST_CARD_TYPES
     return {
-        "name": _required_string(payload, "name"),
+        "name": _required_card_text(payload.get("name"), "name"),
         "grade": _grade_for_card_type(payload.get("grade"), card_type),
         "nation": _card_nation_or_none(payload.get("nation")),
         "card_type": card_type,
@@ -219,7 +255,7 @@ def _card_payload(payload):
         "critical": (
             None if crest else _int_or_none(payload.get("critical"), "critical")
         ),
-        "trigger_type": None if crest else _clean_string(payload.get("trigger_type")),
+        "trigger_type": _trigger_type_for_card(payload.get("trigger_type"), card_type),
         "skill_text": _clean_string(payload.get("skill_text")) or "",
         "flavor_text": _clean_string(payload.get("flavor_text")) or "",
         "source": _clean_string(payload.get("source")) or "manual",
@@ -274,6 +310,7 @@ def get_card_form_options():
         "grades": sorted(set(CARD_GRADE_OPTIONS).union(stored_grades)),
         "nations": standard_nations + extra_nations,
         "card_types": CARD_TYPE_OPTIONS + extra_card_types,
+        "trigger_types": TRIGGER_TYPE_OPTIONS,
         "sets": list_set_options(),
     }
 
@@ -629,8 +666,14 @@ def update_card(card_id, payload):
             next_values[field_name] = _clean_string(payload.get(field_name)) or ""
         elif field_name == "card_type":
             next_values[field_name] = next_type
+        elif field_name == "trigger_type":
+            # An older editor may echo a legacy label during an unrelated edit.
+            if next_type != card.card_type or payload[field_name] != card.trigger_type:
+                next_values[field_name] = _trigger_type_for_card(
+                    payload[field_name], next_type
+                )
         elif field_name == "name":
-            next_values[field_name] = _required_string(payload, field_name)
+            next_values[field_name] = _required_card_text(payload[field_name], field_name)
         elif field_name == "nation":
             next_values[field_name] = _card_nation_or_none(payload.get(field_name))
         else:
@@ -640,6 +683,8 @@ def update_card(card_id, payload):
 
     if next_type != card.card_type:
         next_values["card_type"] = next_type
+        if not _is_trigger_card_type(next_type):
+            next_values["trigger_type"] = None
     if "grade" in next_values or "card_type" in next_values:
         next_values["grade"] = _grade_for_card_type(
             next_values.get("grade", card.grade), next_type

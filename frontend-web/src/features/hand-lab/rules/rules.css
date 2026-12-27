@@ -57,6 +57,55 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+.pt-d-legion {
+  margin-top: 10px;
+  max-width: 540px;
+  padding: 8px 12px;
+  border: 1px solid #dfb56d50;
+  border-radius: 10px;
+  background: #dfb56d0d;
+  color: #e4c897;
+  font-size: 12px;
+}
+.pt-d-legion summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding: 4px 0;
+}
+.pt-d-legion-controls {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+.pt-d-legion-controls > label {
+  display: grid;
+  gap: 4px;
+}
+.pt-d-legion-controls fieldset {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid #dfb56d35;
+  border-radius: 8px;
+}
+.pt-d-legion-hint {
+  color: #cbbfa9;
+}
+.pt-d-legion-cost {
+  display: grid;
+  gap: 3px;
+  max-height: 180px;
+  overflow: auto;
+  margin-top: 6px;
+}
+.pt-d-legion-cost label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.pt-d-legion-cost input {
+  accent-color: #dfb56d;
+}
 @media (max-width: 599px) {
   .pt-rule-choice > strong,
   .pt-rule-choice select {

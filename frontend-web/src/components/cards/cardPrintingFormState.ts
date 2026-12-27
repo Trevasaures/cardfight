@@ -88,5 +88,5 @@ export function cardPrintingFormIsComplete(value: CardPrintingFormState) {
     value.set_name,
     value.card_number,
     value.rarity,
-  ].every((field) => field.trim().length > 0);
+  ].every((field) => typeof field === "string" && field.trim().length > 0);
 }

@@ -11,6 +11,7 @@ import { CREST_DESTINATIONS } from "./crests";
 
 type Props = {
   selection: { card: TableCard; zone: Zone }[];
+  legionSelected: boolean;
   zones: readonly Zone[];
   playing: boolean;
   canAttack: boolean;
@@ -48,6 +49,7 @@ const POWER_ACTIONS: {
 /** Keep normal game actions close; the sandbox's manual edits remain under More. */
 export function SelectedCardActions({
   selection,
+  legionSelected,
   zones,
   playing,
   canAttack,
@@ -367,7 +369,7 @@ export function SelectedCardActions({
                 )}
                 {!deckBottomIsCommon && !hasCrest && deckBottomButton}
                 {!allUnits && !hasCrest && restButton}
-                {!allDamage && flipButton}
+                {!allDamage && !legionSelected && flipButton}
               </div>
               {!hasCrest && (
                 <div

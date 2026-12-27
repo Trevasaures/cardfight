@@ -29,7 +29,6 @@ import {
 import { CardCreationTools } from "../components/cards/CardCreationTools";
 import { CardArtwork } from "../components/cards/CardArtwork";
 import { CardInspector } from "../components/cards/CardInspector";
-import { artworkPayload } from "../components/cards/cardArtworkState";
 import { CardPrintingForm } from "../components/cards/CardPrintingForm";
 import {
   clearCardSetSelection,
@@ -50,6 +49,8 @@ import {
   cardAnalysisToManualForm,
   cardToManualForm,
   manualCardFormIsComplete,
+  createCardPayload,
+  updateCardPayload,
   sharedCardFormIsComplete,
   type ManualCardFormState,
   withSavedCardSet,
@@ -69,9 +70,7 @@ import type {
   PaginatedCardsResponse,
 } from "../types/api";
 import {
-  cardNationToApiValue,
   cardGradeBadge,
-  cardGradeToApiValue,
   CREST_CARD_TYPES,
   formatCardNation,
   isCrestCard,
@@ -453,18 +452,7 @@ export function CardLibrary() {
     setError(null);
 
     try {
-      const created = await createCard({
-        name: createForm.name,
-        grade: cardGradeToApiValue(createForm),
-        nation: cardNationToApiValue(createForm.nation),
-        card_type: createForm.card_type,
-        skill_text: createForm.skill_text,
-        ...artworkPayload(createForm.artwork),
-        set_code: createForm.set_code,
-        set_name: createForm.set_name,
-        card_number: createForm.card_number,
-        rarity: createForm.rarity,
-      });
+      const created = await createCard(createCardPayload(createForm));
 
       rememberFormSet(
         created.primary_printing?.set_code,
@@ -648,16 +636,7 @@ export function CardLibrary() {
     setError(null);
 
     try {
-      const saved = await updateCard(editingCard.id, {
-        name: editForm.name,
-        grade: cardGradeToApiValue(editForm),
-        nation: cardNationToApiValue(editForm.nation),
-        card_type: editForm.card_type,
-        skill_text: editForm.skill_text,
-        ...(recoveredPrintingChanges
-          ? { printing: printingFormPayload(editForm) }
-          : {}),
-      });
+      const saved = await updateCard(editingCard.id, updateCardPayload(editForm, recoveredPrintingChanges));
 
       rememberFormSet(
         saved.primary_printing?.set_code,

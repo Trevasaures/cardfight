@@ -28,11 +28,7 @@ import { CardInspector } from "../components/cards/CardInspector";
 import { ManualCardForm } from "../components/deck-builder/ManualCardForm";
 import "../components/collection-workspace.css";
 import { CardCatalogPanel } from "../components/deck-builder/CardCatalogPanel";
-import { artworkPayload } from "../components/cards/cardArtworkState";
-import {
-  hasPrintingDraftChanges,
-  printingFormPayload,
-} from "../components/cards/cardPrintingFormState";
+import { hasPrintingDraftChanges } from "../components/cards/cardPrintingFormState";
 import {
   clearCardSetSelection,
   replaceCardSetSelection,
@@ -46,6 +42,8 @@ import {
   DEFAULT_CARD_FORM_OPTIONS,
   EMPTY_MANUAL_CARD_FORM,
   manualCardFormIsComplete,
+  createCardPayload,
+  updateCardPayload,
   sharedCardFormIsComplete,
   cardToManualForm,
   withSavedCardSet,
@@ -57,18 +55,13 @@ import type {
   CardPrinting,
   CardFormOptions,
   CardSetOption,
-  CreateCardPayload,
   Deck,
   DeckCardEntry,
   DeckCardZone,
   DeckVersion,
   DeckVersionSummary,
 } from "../types/api";
-import {
-  cardGradeToApiValue,
-  cardNationToApiValue,
-  isCrestCard,
-} from "../utils/cards";
+import { isCrestCard } from "../utils/cards";
 
 type CardFormMode = "create" | "edit";
 
@@ -754,22 +747,8 @@ export function DeckBuilder() {
     setError(null);
 
     try {
-      const cardPayload: CreateCardPayload = {
-        name: newCard.name,
-        grade: cardGradeToApiValue(newCard),
-        nation: cardNationToApiValue(newCard.nation),
-        card_type: newCard.card_type,
-        skill_text: newCard.skill_text,
-      };
       if (cardFormMode === "edit" && editingCardSnapshot) {
-        // Preserve printing edits recovered from the former combined editor.
-        // Fresh shared edits omit printing data entirely.
-        await updateCard(editingCardSnapshot.id, {
-          ...cardPayload,
-          ...(recoveredPrintingChanges
-            ? { printing: printingFormPayload(newCard) }
-            : {}),
-        });
+        await updateCard(editingCardSnapshot.id, updateCardPayload(newCard, recoveredPrintingChanges));
 
         const refreshedCard = await getCard(editingCardSnapshot.id);
 
@@ -796,14 +775,7 @@ export function DeckBuilder() {
         return;
       }
 
-      const created = await createCard({
-        ...cardPayload,
-        set_code: newCard.set_code,
-        set_name: newCard.set_name,
-        card_number: newCard.card_number,
-        rarity: newCard.rarity,
-        ...artworkPayload(newCard.artwork),
-      });
+      const created = await createCard(createCardPayload(newCard));
 
       setCardResults((rows) => [created, ...rows]);
       setSelectedCardId(String(created.id));
