@@ -15,7 +15,7 @@ export function usePlaytestSession(
 ) {
   const { storage: { playtest } } = useWorkspace();
   const source = useMemo(() => playtestSource(version), [version]);
-  const [restored] = useState(() => playtest.restore(source, copies));
+  const [restored] = useState(() => playtest.restore(source, copies, version.cards));
   const [state, setState] = useState<PlaytestState>(
     () =>
       restored.state ?? {

@@ -100,6 +100,51 @@
   font-weight: 500;
   color: #c8bdd8;
 }
+.pt-vanguard-stack.has-d-legion {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+}
+.pt-vanguard-stack.has-d-legion > .pt-zone {
+  padding: 6px 3px;
+}
+.pt-vanguard-stack.has-d-legion .pt-zone-surface {
+  padding-bottom: 12px;
+}
+.pt-vanguard-stack.has-d-legion .pt-miniature,
+.pt-vanguard-stack.has-d-legion .pt-soul-stack {
+  width: min(var(--vanguard-width), 88%);
+  height: auto;
+  aspect-ratio: 82 / 117;
+}
+.pt-vanguard-stack.has-d-legion .pt-soul-stack {
+  top: calc(50% - 6px);
+}
+.pt-vanguard-stack.has-d-legion .pt-zone-caption {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.pt-legion-role,
+.pt-legion-status {
+  font-size: 10px;
+  color: #ddbe88;
+}
+.pt-legion-status {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 2px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.pt-legion-persona {
+  color: #ada7b8;
+}
+.pt-vanguard-stack.has-d-legion > .pt-soul-count {
+  position: static;
+  transform: none;
+  grid-column: 1 / -1;
+  justify-self: center;
+}
 @media (max-width: 699px) {
   .pt-vanguard-stack {
     --vanguard-width: 58px;

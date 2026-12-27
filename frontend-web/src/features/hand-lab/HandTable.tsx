@@ -15,6 +15,7 @@ import { CardArtwork } from "../../components/cards/CardArtwork";
 import { ModalDialog } from "../../components/layout/ModalDialog";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import type { DeckVersion } from "../../types/api";
+import { cardTriggerType, isTriggerCard } from "../../utils/cards";
 import { nationColor } from "../../utils/nations";
 import type { CardCopy } from "./engine";
 import {
@@ -77,6 +78,7 @@ import { applyPowerEffect } from "./powerEffects";
 import { CardInspector } from "./CardInspector";
 import { SelectedCardActions } from "./SelectedCardActions";
 import { RuleControls } from "./rules/RuleControls";
+import { dLegionPair } from "./rules/dLegion";
 import {
   applyRules,
   canResolveXceed,
@@ -171,6 +173,7 @@ export function HandTable({ version, copies }: Props) {
   const compactInspector = useCompactInspector(tableRef);
   const session = history.present;
   const ruleContext = session ? { session, entries } : null;
+  const legion = session ? dLegionPair(session) : null;
   const energyMax = ruleContext ? energyLimit(ruleContext) : 10;
   const playing = Boolean(session && session.phase !== "mulligan");
   const moveZones = (Object.keys(ZONES) as Zone[]).filter(
@@ -290,10 +293,13 @@ export function HandTable({ version, copies }: Props) {
     setAnnouncement("Last action undone.");
   }
 
-  function shuffleMainDeck() {
-    if (!session || !canShuffle) return;
-    apply(shuffleDeck(session));
+  function applyShuffle(next: TableSession) {
+    apply(next);
     setQuery("");
+  }
+
+  function shuffleMainDeck() {
+    if (session && canShuffle) applyShuffle(shuffleDeck(session));
   }
 
   function selectCard(card: TableCard) {
@@ -495,6 +501,8 @@ export function HandTable({ version, copies }: Props) {
             ? heartCard(ruleContext)
             : undefined
         }
+        legion={zone === "vanguard" ? legion : null}
+        showLegionAttackPower={session?.active === "you"}
         soulDropClassName={zone === "vanguard" ? dropClass("soul") : undefined}
         onOpen={openZone}
         onSelect={selectCard}
@@ -732,6 +740,7 @@ export function HandTable({ version, copies }: Props) {
             context={ruleContext!}
             disabled={setup}
             onApply={(next) => apply(next, false)}
+            onShuffle={applyShuffle}
             onInspect={openZone}
           />
         </>
@@ -792,12 +801,9 @@ export function HandTable({ version, copies }: Props) {
                     </small>
                     <strong>{checkEntry?.card?.name}</strong>
                     <small>
-                      {checkEntry?.card?.trigger_type ||
-                        (checkEntry?.card?.card_type
-                          .toLowerCase()
-                          .includes("trigger")
-                          ? "Trigger unit"
-                          : "No trigger")}{" "}
+                      {(checkEntry?.card && cardTriggerType(checkEntry.card)) ||
+                        checkEntry?.card?.trigger_type ||
+                        (checkEntry?.card && isTriggerCard(checkEntry.card) ? "Trigger unit" : "No trigger")}{" "}
                       · effects manual
                     </small>
                   </span>
@@ -1096,6 +1102,7 @@ export function HandTable({ version, copies }: Props) {
       {selected.length > 0 && !setup && (
         <SelectedCardActions
           selection={selection}
+          legionSelected={Boolean(legion && selection.some(({ zone }) => zone === "vanguard"))}
           zones={moveZones}
           playing={playing}
           canAttack={Boolean(

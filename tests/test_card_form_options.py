@@ -18,11 +18,94 @@ def test_card_options_include_known_sets_and_dual_nations(client):
 
     assert payload["grades"] == [0, 1, 2, 3, 4]
     assert "G Unit" in payload["card_types"]
+    assert payload["trigger_types"] == [
+        "Critical", "Draw", "Front", "Heal", "Over", "Stand"
+    ]
     assert "Lyrical Monasterio" in payload["nations"]
     assert "Brandt Gate / Keter Sanctuary" in payload["nations"]
     assert "Nationless" in payload["nations"]
     assert not any("Nationless /" in nation for nation in payload["nations"])
     assert {"code": "DZ-BT01", "name": "Fated Clash"} in payload["sets"]
+
+
+def test_trigger_subtype_is_normalized_and_cleared_on_type_change(client):
+    response = client.post(
+        "/api/cards",
+        json={
+            "name": "Trigger",
+            "card_type": "Trigger Unit",
+            "grade": 0,
+            "trigger_type": "  frONT  Trigger ",
+        },
+    )
+    assert response.status_code == 201
+    card = response.get_json()
+    assert card["trigger_type"] == "Front"
+    path = f"/api/cards/{card['id']}"
+    updated = client.patch(path, json={"trigger_type": "OverTrigger"})
+    assert updated.status_code == 200
+    assert updated.get_json()["trigger_type"] == "Over"
+    changed = client.patch(path, json={"card_type": "Normal Unit"})
+    assert changed.status_code == 200
+    assert changed.get_json()["trigger_type"] is None
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"trigger_type": "Unsupported"},
+        {"trigger_type": "X" * 81},
+        {"trigger_type": False},
+        {"trigger_type": 2},
+        {"trigger_type": []},
+        {"trigger_type": {}},
+        {"card_type": ["Trigger Unit"]},
+        {"card_type": "X" * 81},
+        {"name": {"label": "Critical"}},
+        {"name": "X" * 161},
+        {"name": "Invalid\x00name"},
+        {"grade": True},
+        {"grade": 0.1},
+        {"critical": "1_0"},
+        {"power": 2**31},
+    ],
+)
+def test_invalid_card_fields_reject_the_entire_write(client, invalid):
+    payload = {"name": "Trigger", "card_type": "Trigger Unit", "grade": 0}
+    rejected = client.post("/api/cards", json={**payload, **invalid})
+    assert rejected.status_code == 400
+    card = create_card({**payload, "trigger_type": "Critical"})
+    path = f"/api/cards/{card.id}"
+    response = client.patch(path, json={"name": "Changed", **invalid})
+    assert response.status_code == 400
+    saved = client.get(path).get_json()
+    assert saved["name"] == "Trigger"
+    assert saved["trigger_type"] == "Critical"
+
+
+@pytest.mark.parametrize("card_type", ["Normal Unit", "Non-trigger", "Normal Order"])
+def test_non_trigger_card_rejects_a_trigger_subtype(client, card_type):
+    payload = {"name": "Unit", "card_type": card_type, "grade": 0}
+    rejected = client.post("/api/cards", json={**payload, "trigger_type": "Heal"})
+    assert rejected.status_code == 400
+    card = create_card(payload)
+    updated = client.patch(f"/api/cards/{card.id}", json={"trigger_type": "Draw"})
+    assert updated.status_code == 400
+
+
+@pytest.mark.parametrize("clear_value", [None, "  "])
+def test_legacy_trigger_is_preserved_until_cleared(app_context, clear_value):
+    card = Card(
+        name="Older card", card_type="Trigger Unit", grade=0, trigger_type="Legacy"
+    )
+    db.session.add(card)
+    db.session.commit()
+    update_card(card.id, {"skill_text": "Updated"})
+    assert card.trigger_type == "Legacy"
+    update_card(card.id, {"name": "Renamed", "trigger_type": "Legacy"})
+    assert card.trigger_type == "Legacy"
+    update_card(card.id, {"trigger_type": clear_value})
+    assert card.trigger_type is None
 
 
 def test_known_set_code_uses_authoritative_set_name(app_context):

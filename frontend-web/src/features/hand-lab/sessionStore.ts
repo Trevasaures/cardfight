@@ -1,9 +1,11 @@
 import { migrateRuleState, validRules } from "./rules/storage.ts";
 import { emptyPersona, type PersonaState } from "./rules/personaTypes.ts";
-import type { DeckVersion } from "../../types/api.ts";
+import { dLegionDefinition, isDLegionMate } from "./rules/dLegion.ts";
+import type { DeckCardEntry, DeckVersion } from "../../types/api.ts";
 import {
   ATTACK_CIRCLES,
   CIRCLES,
+  occupiesCircle,
   PHASES,
   ZONES,
   type TableCard,
@@ -76,9 +78,50 @@ function validPersona(
     ticketSerials.every((serial) => serial < Number(value.nextTicket));
 }
 
+function validDLegion(
+  session: Record<string, unknown>,
+  zones: TableSession["zones"],
+  inventory: ReadonlyMap<string, TableCard>,
+  entries: ReadonlyMap<number, DeckCardEntry>,
+  heartKey: string | undefined,
+): boolean {
+  const [leader, mate] = zones.vanguard;
+  const state = session.dLegion;
+  if (state === undefined) return !mate;
+  if (!isRecord(state) || !Array.isArray(state.usedLeaderKeys)) return false;
+  if (session.phase === "mulligan" || session.turn === 0) return false;
+  if (state.usedLeaderKeys.length > inventory.size) return false;
+
+  const used = new Set(state.usedLeaderKeys);
+  if (used.size !== state.usedLeaderKeys.length) return false;
+  for (const key of used) {
+    if (typeof key !== "string") return false;
+    const original = inventory.get(key);
+    if (
+      !original || original.gUnit || original.crest ||
+      !dLegionDefinition(entries.get(original.entryId)) ||
+      !occupiesCircle(zones, key, heartKey)
+    ) return false;
+  }
+  if (state.pair === null) return !mate;
+
+  const pair = state.pair;
+  return Boolean(
+    leader && mate && isRecord(pair) &&
+    pair.leaderKey === leader.key && pair.mateKey === mate.key && used.has(leader.key) &&
+    !inventory.get(mate.key)?.gUnit && !inventory.get(mate.key)?.crest &&
+    isDLegionMate(dLegionDefinition(entries.get(leader.entryId)), entries.get(mate.entryId)) &&
+    !leader.faceDown && !mate.faceDown && leader.rested === mate.rested &&
+    Number.isSafeInteger(pair.formedTurn) && Number(pair.formedTurn) >= 1 &&
+    Number(pair.formedTurn) <= Number(session.turn) &&
+    session.stride == null && session.attackerKey !== mate.key
+  );
+}
+
 function validSession(
   value: unknown,
-  inventory: Map<string, TableCard>,
+  inventory: ReadonlyMap<string, TableCard>,
+  entries: ReadonlyMap<number, DeckCardEntry>,
 ): value is TableSession {
   if (
     !isRecord(value) ||
@@ -86,8 +129,9 @@ function validSession(
     typeof value.first !== "boolean" ||
     !Number.isSafeInteger(value.turn) ||
     Number(value.turn) < 0 ||
-    !["you", "opponent"].includes(String(value.active)) ||
-    !["mulligan", ...PHASES].includes(String(value.phase)) ||
+    (value.active !== "you" && value.active !== "opponent") ||
+    typeof value.phase !== "string" ||
+    !["mulligan", ...PHASES].includes(value.phase) ||
     !Number.isInteger(value.energy) ||
     Number(value.energy) < 0 ||
     Number(value.energy) > 15 ||
@@ -103,7 +147,8 @@ function validSession(
   const ticketSerials: number[] = [];
   for (const zone of Object.keys(ZONES) as (keyof typeof ZONES)[]) {
     const cards = value.zones[zone];
-    if (!Array.isArray(cards) || (CIRCLES.includes(zone) && cards.length > 1)) {
+    const circleLimit = zone === "vanguard" ? 2 : 1;
+    if (!Array.isArray(cards) || (CIRCLES.includes(zone) && cards.length > circleLimit)) {
       return false;
     }
     for (const card of cards) {
@@ -154,6 +199,7 @@ function validSession(
 
   const zones = value.zones as TableSession["zones"];
   if (!validPersona(value.persona, ticketSerials)) return false;
+  let heartKey: string | undefined;
   if (value.stride !== undefined && value.stride !== null) {
     const stride = value.stride;
     if (
@@ -167,7 +213,9 @@ function validSession(
       !zones.soul.some((card) => card.key === stride.heartKey)
     )
       return false;
+    heartKey = stride.heartKey;
   }
+  if (!validDLegion(value, zones, inventory, entries, heartKey)) return false;
   if (
     value.attackerKey !== null &&
     !ATTACK_CIRCLES.some((zone) =>
@@ -179,7 +227,7 @@ function validSession(
     const check = value.check;
     if (
       !isRecord(check) ||
-      !["drive", "damage"].includes(String(check.kind)) ||
+      (check.kind !== "drive" && check.kind !== "damage") ||
       !zones.reveal.some((card) => card.key === check.key)
     )
       return false;
@@ -270,17 +318,21 @@ function migratePersonaState(
 function validState(
   value: unknown,
   copies: readonly TableCard[],
+  cards: readonly DeckCardEntry[],
 ): value is PlaytestState {
   if (!isRecord(value) || !isRecord(value.history)) return false;
   const inventory = new Map(copies.map((card) => [card.key, card]));
+  // A printing can change without changing the physical copy keys. Check
+  // saved associations against the current deck without persisting card data.
+  const entries = new Map(cards.map((entry) => [entry.id, entry]));
   return (
     (value.starterKey === null ||
       (typeof value.starterKey === "string" &&
         inventory.has(value.starterKey))) &&
-    validSession(value.history.present, inventory) &&
+    validSession(value.history.present, inventory, entries) &&
     Array.isArray(value.history.past) &&
     value.history.past.length <= MAX_UNDO_STATES &&
-    value.history.past.every((session) => validSession(session, inventory))
+    value.history.past.every((session) => validSession(session, inventory, entries))
   );
 }
 
@@ -355,6 +407,7 @@ export function createPlaytestStore(
   function restore(
     source: SessionSource,
     copies: readonly TableCard[],
+    cards: readonly DeckCardEntry[] = [],
   ): RestoreResult {
     const empty: RestoreResult = { state: null, backedUp: false, notice: "" };
     if (!loaded) {
@@ -405,7 +458,7 @@ export function createPlaytestStore(
       return { ...empty, notice: "Deck list changed. Start a new playtest." };
     }
     const state = migratePersonaState(cached.state, copies);
-    if (!validState(state, copies)) {
+    if (!validState(state, copies, cards)) {
       discard();
       return {
         ...empty,

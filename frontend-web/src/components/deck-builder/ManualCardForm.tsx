@@ -10,7 +10,10 @@ import type { CardFormOptions, CardSetOption } from "../../types/api";
 import {
   CREST_CARD_TYPES,
   isCrestCard,
+  isTriggerCardType,
   NATIONLESS_CARD_OPTION,
+  normalizeTriggerType,
+  TRIGGER_TYPES,
 } from "../../utils/cards";
 import { normalizeCardText } from "../../utils/cardText";
 import { CardSetFields } from "../cards/CardSetFields";
@@ -151,6 +154,16 @@ export function ManualCardForm({
               label: cardType,
             }))}
           />
+
+          {isTriggerCardType(value.card_type) && (
+            <FormSelect
+              label="Trigger type"
+              value={normalizeTriggerType(value.trigger_type) ?? ""}
+              onChange={(fieldValue) => updateField("trigger_type", fieldValue)}
+              placeholder="Choose a trigger type"
+              options={(options.trigger_types ?? TRIGGER_TYPES).map((type) => ({ value: type, label: type }))}
+            />
+          )}
 
           {includePrinting && (
             <>

@@ -69,6 +69,7 @@ export function canStride(context: RuleContext, key: string): boolean {
     !session.check &&
     !session.rules.pending.length &&
     !session.stride &&
+    !session.dLegion?.pair &&
     chosen &&
     isGUnit(chosen, entries.get(chosen.entryId)) &&
     vanguard &&
@@ -89,6 +90,9 @@ export function stride(context: RuleContext, key: string): TableSession {
   const heartPower = entries.get(heart.entryId)?.card?.power ?? 0;
   return {
     ...next,
+    // Legacy G copies acquire their typed identity here, so generic movement may
+    // have treated their heart as ordinary Soul. Stride itself preserves it.
+    ...(session.dLegion && { dLegion: session.dLegion }),
     stride: { gUnitKey: key, heartKey: heart.key },
     zones: {
       ...next.zones,

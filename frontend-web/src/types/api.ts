@@ -516,6 +516,7 @@ export type CardFormOptions = {
   grades: number[];
   nations: string[];
   card_types: string[];
+  trigger_types?: string[];
   sets: CardSetOption[];
 };
 

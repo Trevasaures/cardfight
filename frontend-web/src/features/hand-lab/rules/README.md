@@ -24,6 +24,8 @@ remain manual.
 - `luard.ts`: effective grade in Drop and the resulting Ritual count. D-SS10
   Morfessa loses one grade unconditionally; G-BT09 requires GB1. Unrecognized
   printings keep their printed grade. Other Luard abilities remain manual.
+- `dLegion.ts`: supported Standard Leader and Mate printings, activation
+  conditions, and an atomic Drop cost, search, and shuffle.
 - `impauldio.ts`: original grade-1 Inno Progrett riding over grade 0 gains X-ceed
   only when a grade-3 Impauldio can be revealed from the actual Ride deck. The
   reveal is logged without moving or turning that card; a saved X-ceed token moves
@@ -73,6 +75,39 @@ battle bonus into normal unit power once to preserve the visible total.
 Verified text and rulings:
 
 - [Persona Shield and its Q&A](https://en.cf-vanguard.com/cardlist/?cardno=DZ-BT07%2FT04EN)
+
+## D-Legion
+
+With a supported Daikaiser on Vanguard in your Main phase, open **D-Legion**
+and set the opponent's Vanguard grade. Select four physical cards from Drop.
+You can include up to two eligible triggers. Heal and Over Triggers are
+excluded. Search for a supported Daiyusha among the deck and the cards you
+are returning. Finishing the search without a Mate still pays the cost and
+uses that leader's activation. The entire action is one Undo step.
+
+Hand Lab uses the saved trigger type first. For older Trigger Units with no
+subtype, it reads a trailing name label such as `(Critical)` or `(Front Trigger)`.
+If a trigger is still unclassified, set **Trigger type** in **Card Library**.
+Changing the table clears the pending cost and Mate selection. Confirming
+D-Legion also clears any cards selected in the zone inspector before the shuffle.
+
+The two cards stand and rest together. Hand Lab shows their combined attack
+power on your turn, uses the Leader for drive checks, and marks Persona Ride
+inactive while they are paired. Riding over them puts both cards in Soul.
+Once a fresh eligible Leader is on Vanguard, you can D-Legion again in your
+Main phase if the opponent's Vanguard and your Drop still meet the conditions.
+The current tab keeps your opponent grade selection between rides. To practice
+Shadowkaiser's reride, resolve its costs manually and move the new Daikaiser
+from Deck to Vanguard during Main.
+Hand Lab checks the active table and every Undo step against the current
+printings on reload. Switching to an incompatible Leader or Mate printing
+invalidates that saved playtest. The deck and catalog remain unchanged.
+Daikaiser and Daiyusha's other effects use the existing manual controls.
+
+Add future Standard pairings to the definition table with verified printing
+IDs. Each Leader can list multiple eligible Mates. Keep card-specific effects
+separate from the shared procedure. [Daikaiser card](https://en.cf-vanguard.com/cardlist/?cardno=DZ-BT09%2F008EN)
+[Comprehensive rules, §§6.4 and 14.11](https://en.cf-vanguard.com/wordpress/wp-content/uploads/Cardfight-Vanguard-Comprehensive-Rules-4.52.pdf)
 
 ## Adding a rule
 

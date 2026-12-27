@@ -1,3 +1,4 @@
+import { isTriggerCard } from "../../../utils/cards.ts";
 import {
   canDropCards, changePower, moveCards, type TableCard, type TableSession,
 } from "../playtest.ts";
@@ -59,11 +60,9 @@ export function damageChoices(
       const checked =
         before.check?.kind === "damage" && before.check.key === card.key;
       const definition = entries.get(card.entryId)?.card;
-      const trigger = Boolean(definition?.trigger_type) ||
-        /trigger/i.test(definition?.card_type ?? "");
       return {
         rule: "xceed",
-        nonTriggerDamageCheck: Boolean(checked && definition && !trigger),
+        nonTriggerDamageCheck: Boolean(checked && definition && !isTriggerCard(definition)),
       };
     });
 }

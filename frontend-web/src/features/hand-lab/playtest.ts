@@ -1,5 +1,6 @@
 import { emptyRules, type RuleState } from "./rules/types.ts";
 import { emptyPersona, type PersonaState } from "./rules/personaTypes.ts";
+import type { DLegionState } from "./rules/dLegion.ts";
 import type { DeckCardEntry } from "../../types/api.ts";
 import { CREST_DESTINATIONS, isCrestEntry } from "./crests.ts";
 import {
@@ -95,12 +96,13 @@ export type TableSession = {
   rules: RuleState;
   persona?: PersonaState;
   stride?: { gUnitKey: string; heartKey: string } | null;
+  dLegion?: DLegionState;
   attackerKey: string | null;
   check: { key: string; kind: "drive" | "damage" } | null;
   log: string[];
 };
 
-function fresh(card: CardCopy): TableCard {
+export function fresh(card: CardCopy): TableCard {
   return { ...card, rested: false, faceDown: false, power: 0, critical: 0 };
 }
 
@@ -128,7 +130,7 @@ export function listCopies(entries: readonly DeckCardEntry[]): TableCard[] {
   });
 }
 
-function record(session: TableSession, message: string): TableSession {
+export function record(session: TableSession, message: string): TableSession {
   return { ...session, log: [...session.log.slice(-39), message] };
 }
 
@@ -232,28 +234,40 @@ export function findCard(
   }
 }
 
-export function canDropCards(
+/** Drag previews and committed moves validate the entire group before dropping
+ * same-zone no-ops. A stale key must never turn a group move into a partial one. */
+function movableCards(
   session: TableSession,
   keys: readonly string[],
   to: Zone,
-): boolean {
-  if (session.phase === "mulligan" || !keys.length) return false;
-  const cards = [...new Set(keys)].map((key) => findCard(session, key));
+): TableCard[] {
+  if (session.phase === "mulligan" || !keys.length || !Object.hasOwn(ZONES, to)) return [];
+  const requested = new Set(keys);
+  if (CIRCLES.includes(to) && requested.size !== 1) return [];
   const heartKey = strideHeartKey(session);
-  if (
-    cards.some((card) => !card) ||
-    cards.some((found) =>
-      found?.card.ticket && !canMoveTicket(session, to),
-    ) ||
-    cards.some((found) => found?.card.key === heartKey) ||
-    cards.some(
-      (found) => found?.card.crest && !CREST_DESTINATIONS.includes(to),
-    ) ||
-    cards.some((found) => found?.card.gUnit && to === "crest") ||
-    (CIRCLES.includes(to) && cards.length !== 1)
-  )
-    return false;
-  return cards.some((card) => card!.zone !== to || to === "deck");
+  const selected: TableCard[] = [];
+  for (const key of requested) {
+    const found = findCard(session, key);
+    if (!found || key === heartKey) return [];
+    const { card, zone } = found;
+    if (
+      (card.ticket && !canMoveTicket(session, to)) ||
+      (card.crest && !CREST_DESTINATIONS.includes(to)) ||
+      (card.gUnit && to === "crest") ||
+      (card.gUnit && to === "vanguard" && session.dLegion?.pair)
+    ) return [];
+    if (zone !== to || to === "deck") selected.push(card);
+  }
+  return selected;
+}
+
+export function canDropCards(session: TableSession, keys: readonly string[], to: Zone): boolean {
+  return movableCards(session, keys, to).length > 0;
+}
+
+/** Stride stores its heart in Soul, but the heart still occupies Vanguard. */
+export function occupiesCircle(zones: TableSession["zones"], key: string, heartKey?: string) {
+  return key === heartKey || CIRCLES.some((zone) => zones[zone].some((card) => card.key === key));
 }
 
 /** Tickets can leave hand for an opponent's effect, but are erased rather than
@@ -269,26 +283,9 @@ export function moveCards(
   to: Zone,
   position: "top" | "bottom" = "bottom",
 ): TableSession {
-  if (session.phase === "mulligan") return session;
-  const requested = [...new Set(keys)].map((key) => findCard(session, key));
-  const heartKey = strideHeartKey(session);
-  // Validate the whole requested group before removing same-zone no-ops. Even a
-  // legacy crest already in a playable zone must not enable a partial group move.
-  if (
-    requested.some(
-      (found) =>
-        (found?.card.ticket && !canMoveTicket(session, to)) ||
-        (heartKey !== undefined && found?.card.key === heartKey) ||
-        (found?.card.gUnit && to === "crest") ||
-        (found?.card.crest && !CREST_DESTINATIONS.includes(to)),
-    )
-  )
-    return session;
-  const selected = requested.flatMap((found) => {
-    return found && (found.zone !== to || to === "deck") ? [found.card] : [];
-  });
-  if (!selected.length || (CIRCLES.includes(to) && selected.length !== 1))
-    return session;
+  const selected = movableCards(session, keys, to);
+  if (!selected.length) return session;
+  const pair = session.dLegion?.pair;
   const stridingUnit = session.zones.vanguard[0];
   const movingStride =
     stridingUnit?.gUnit &&
@@ -307,11 +304,12 @@ export function moveCards(
   for (const zone of Object.keys(ZONES) as Zone[])
     zones[zone] = zones[zone].filter((card) => !moved.has(card.key));
 
-  // Soul is stored bottom-to-top. Uncover the next card only when the current
-  // vanguard leaves, before inserting the outgoing card (which may itself enter soul).
+  // Soul is stored bottom-to-top. Uncover it only when the circle is empty.
+  // If one member of a D-Legion pair leaves, the other remains on the circle.
   // Removing several cards at once skips every selected copy in the stack.
   if (
     to !== "vanguard" &&
+    !zones.vanguard.length &&
     session.zones.vanguard.some((card) => moved.has(card.key))
   ) {
     const uncovered = zones.soul.at(-1);
@@ -345,6 +343,18 @@ export function moveCards(
     to === "soul" || position === "top"
       ? [...cards, ...zones[to]]
       : [...zones[to], ...cards];
+  const pairSurvives = pair && to !== "vanguard" &&
+    !moved.has(pair.leaderKey) && !moved.has(pair.mateKey);
+  const stride = incomingG && previousVanguard && !previousVanguard.gUnit
+    ? { gUnitKey: selected[0].key, heartKey: previousVanguard.key }
+    : session.stride;
+  const dLegion = session.dLegion && {
+    // Moving between circles keeps the activation spent until the card leaves play.
+    usedLeaderKeys: session.dLegion.usedLeaderKeys.filter((key) =>
+      occupiesCircle(zones, key, stride?.heartKey),
+    ),
+    pair: pairSurvives ? pair : null,
+  };
   const movement = cards.length
     ? `${cards.length} → ${ZONES[to]}${to === "deck" ? ` (${position})` : ""}.`
     : "";
@@ -352,10 +362,8 @@ export function moveCards(
     {
       ...session,
       zones,
-      stride:
-        incomingG && previousVanguard && !previousVanguard.gUnit
-          ? { gUnitKey: selected[0].key, heartKey: previousVanguard.key }
-          : session.stride,
+      ...(dLegion && { dLegion }),
+      stride,
       // A retired or removed attacker must not own the next drive check.
       attackerKey: ATTACK_CIRCLES.some((zone) =>
         zones[zone].some((card) => card.key === session.attackerKey),
@@ -462,6 +470,14 @@ export function changeCards(
   )
     return session;
   const selected = new Set(keys);
+  const pair = session.dLegion?.pair;
+  if (pair && (selected.has(pair.leaderKey) || selected.has(pair.mateKey))) {
+    if (change === "flip") return session;
+    if (change === "rest") {
+      selected.add(pair.leaderKey);
+      selected.add(pair.mateKey);
+    }
+  }
   const zones = { ...session.zones };
   for (const zone of Object.keys(ZONES) as Zone[])
     zones[zone] = zones[zone].map((card) => {
@@ -506,6 +522,7 @@ export function canAttack(session: TableSession, key: string): boolean {
     !session.rules.pending.length &&
     found &&
     ATTACK_CIRCLES.includes(found.zone) &&
+    key !== session.dLegion?.pair?.mateKey &&
     !found.card.crest &&
     !found.card.ticket &&
     !found.card.rested &&
@@ -516,13 +533,17 @@ export function canAttack(session: TableSession, key: string): boolean {
 /** Rest explicitly, rather than toggling: extra drive checks must never stand a unit. */
 function restAttacker(session: TableSession, key: string): TableSession {
   const { zone } = findCard(session, key)!;
+  const pair = session.dLegion?.pair;
+  const mateKey = pair?.leaderKey === key ? pair.mateKey : undefined;
   return {
     ...session,
     attackerKey: key,
     zones: {
       ...session.zones,
       [zone]: session.zones[zone].map((card) =>
-        card.key === key ? { ...card, rested: true } : card,
+        card.key === key || card.key === mateKey
+          ? { ...card, rested: true }
+          : card,
       ),
     },
   };
@@ -542,6 +563,7 @@ export function getDriveAttacker(
   const found = key ? findCard(session, key) : undefined;
   return found &&
     ATTACK_CIRCLES.includes(found.zone) &&
+    key !== session.dLegion?.pair?.mateKey &&
     !found.card.faceDown &&
     !found.card.crest
     ? found

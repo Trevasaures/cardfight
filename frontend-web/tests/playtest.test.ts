@@ -162,11 +162,20 @@ test("movement handles duplicate selections, occupied circles, and deck top/bott
   const initial = ready();
   const [one, two] = initial.zones.hand;
   assert.equal(moveCards(initial, [one.key, two.key], "vanguard"), initial);
-  const next = moveCards(initial, [one.key, one.key, "missing"], "deck", "top");
+  const next = moveCards(initial, [one.key, one.key], "deck", "top");
   assert.equal(next.zones.deck[0].key, one.key);
   const bottom = moveCards(next, [one.key], "deck", "bottom");
   assert.equal(bottom.zones.deck.at(-1)?.key, one.key);
   assert.deepEqual(inventory(bottom), inventory(initial));
+});
+
+test("a stale key cancels the entire move in both drag preview and execution", () => {
+  const initial = ready();
+  const key = initial.zones.hand[0].key;
+  for (const keys of [[key, key, "missing"], ["missing", key]]) {
+    assert.equal(canDropCards(initial, keys, "deck"), false);
+    assert.equal(moveCards(initial, keys, "deck", "top"), initial);
+  }
 });
 
 test("temporary rides from hand or drop uncover the prior vanguard when moved away", () => {
